@@ -21,7 +21,7 @@ Values turn yellow at 80% and red at 90%.
 
 | Line | Meaning |
 |---|---|
-| CPU | Total processor utility, the same figure Task Manager shows |
+| CPU | Share of time the processors were busy, the same figure Task Manager shows |
 | RAM | RAM in use / RAM visible to Windows |
 | GPU | Load of the busiest GPU engine, with all processes added up, capped at 100% |
 | VRAM | Dedicated + shared GPU memory in use / dedicated + shared limits reported by the driver |

@@ -146,7 +146,7 @@ namespace ResourceOverlay
 
     internal sealed class Sampler
     {
-        private IntPtr _query, _cpu, _gpuEngine, _gpuDed, _gpuShr;
+        private IntPtr _query, _gpuEngine, _gpuDed, _gpuShr;
         private string _luidTag;          // e.g. "luid_0x00000000_0x00014c47"
         private double _dedLimit, _shrLimit, _installed;
         private int _misses;              // samples in a row in which no counter matched our LUID
@@ -168,7 +168,6 @@ namespace ResourceOverlay
 
             if (Native.PdhOpenQueryW(null, IntPtr.Zero, out _query) == 0)
             {
-                _cpu = Add(@"\Processor Information(_Total)\% Processor Utility");
                 _gpuEngine = Add(@"\GPU Engine(*)\Utilization Percentage");
                 _gpuDed = Add(@"\GPU Adapter Memory(*)\Dedicated Usage");
                 _gpuShr = Add(@"\GPU Adapter Memory(*)\Shared Usage");
@@ -286,27 +285,20 @@ namespace ResourceOverlay
             var s = new Sample();
             if (_query != IntPtr.Zero) Native.PdhCollectQueryData(_query);
 
-            // CPU: Task Manager's "processor utility"; fall back to plain busy time.
-            double busy = -1;
+            // CPU: share of time the processors were busy, the figure Task Manager shows. Not "% Processor
+            // Utility": that one is scaled by clock speed, so a boosting CPU reaches 100% at about 65% busy.
+            double busy = 0;
             long idle, kernel, user;
             if (Native.GetSystemTimes(out idle, out kernel, out user))
             {
                 if (_havePrevTimes)
                 {
-                    double total = (kernel - _prevKernel) + (user - _prevUser);
+                    double total = (kernel - _prevKernel) + (user - _prevUser); // kernel time includes idle time
                     if (total > 0) busy = 100.0 * (total - (idle - _prevIdle)) / total;
                 }
                 _prevIdle = idle; _prevKernel = kernel; _prevUser = user; _havePrevTimes = true;
             }
-            double cpu = -1;
-            if (_cpu != IntPtr.Zero)
-            {
-                Native.PDH_FMT_COUNTERVALUE v;
-                if (Native.PdhGetFormattedCounterValue(_cpu, Native.PDH_FMT_DOUBLE | Native.PDH_FMT_NOCAP100, IntPtr.Zero, out v) == 0 && v.CStatus <= 1)
-                    cpu = v.DoubleValue;
-            }
-            if (cpu < 0) cpu = busy;
-            s.Cpu = Clamp(cpu);
+            s.Cpu = Clamp(busy);
 
             var mem = new Native.MEMORYSTATUSEX();
             mem.dwLength = (uint)Marshal.SizeOf(typeof(Native.MEMORYSTATUSEX));
