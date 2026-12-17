@@ -149,6 +149,7 @@ namespace ResourceOverlay
         private IntPtr _query, _cpu, _gpuEngine, _gpuDed, _gpuShr;
         private string _luidTag;          // e.g. "luid_0x00000000_0x00014c47"
         private double _dedLimit, _shrLimit, _installed;
+        private int _misses;              // samples in a row in which no counter matched our LUID
         private long _prevIdle, _prevKernel, _prevUser;
         private bool _havePrevTimes;
 
@@ -272,11 +273,11 @@ namespace ResourceOverlay
             return result;
         }
 
-        private double SumForAdapter(IntPtr counter)
+        private double SumForAdapter(IntPtr counter, ref bool matched)
         {
             double sum = 0;
             foreach (var kv in ReadArray(counter))
-                if (IsOurAdapter(kv.Key)) sum += kv.Value;
+                if (IsOurAdapter(kv.Key)) { sum += kv.Value; matched = true; }
             return sum;
         }
 
@@ -334,8 +335,13 @@ namespace ResourceOverlay
             foreach (double v in Engines.Values) if (v > max) max = v;
             s.Gpu = Clamp(max);
 
-            s.VramDedUsed = SumForAdapter(_gpuDed);
-            s.VramShrUsed = SumForAdapter(_gpuShr);
+            bool matched = false;
+            s.VramDedUsed = SumForAdapter(_gpuDed, ref matched);
+            s.VramShrUsed = SumForAdapter(_gpuShr, ref matched);
+            // A driver update or reset gives the GPU a new LUID, and then no counter matches ours any more
+            // (every GPU figure reads 0). Look the adapter up again: after 3 s, then once a minute.
+            if (matched || _gpuDed == IntPtr.Zero) _misses = 0;
+            else if (++_misses == 3 || _misses % 60 == 0) FindAdapter();
             s.VramDedLimit = _dedLimit;
             s.VramShrLimit = _shrLimit;
             // Integrated GPU: the dedicated carve-out comes out of installed RAM, so installed RAM is the total.
@@ -792,7 +798,7 @@ namespace ResourceOverlay
     {
         private const double MB = 1024.0 * 1024.0;
         private const double GB = 1024.0 * MB;
-        private readonly string _luidTag;
+        private string _luidTag;
         private readonly Dictionary<long, ProcInfo> _procs = new Dictionary<long, ProcInfo>();
         private readonly Probes _probes = new Probes();
         private IntPtr _buf, _query, _gpuDed, _gpuShr;
@@ -810,6 +816,13 @@ namespace ResourceOverlay
                 _gpuDed = Add(@"\GPU Process Memory(*)\Dedicated Usage");
                 _gpuShr = Add(@"\GPU Process Memory(*)\Shared Usage");
             }
+        }
+
+        // Follows the Sampler's LUID, which changes after a driver update or reset.
+        public string LuidTag
+        {
+            get { return _luidTag; }
+            set { _luidTag = value; }
         }
 
         private IntPtr Add(string path)
@@ -1925,6 +1938,7 @@ namespace ResourceOverlay
             try
             {
                 if (_monitor == null) _monitor = new ProcessMonitor(_sampler.LuidTag, false);
+                _monitor.LuidTag = _sampler.LuidTag;
                 _panel = Panel.Build(_monitor.Refresh(), _last);
             }
             catch (Exception) { _panel = null; } // shown as "reading..."; --dump shows the details
